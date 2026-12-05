@@ -59,6 +59,11 @@ module.exports = {
   },
   // Demo / developer access for remote testers (see src/demo.js). Both must be set. The code must be 8+ characters.
   demo: { code: env.DEMO_CODE || '', phones: env.DEMO_PHONES || '' },
+  // Open demo: the app and the staff dashboard open without signing in, using sandboxed demo accounts.
+  // Only for showing MamaSafe on a database that holds no real mothers. Off by default.
+  demoOpen: String(env.DEMO_OPEN || '').toLowerCase() === 'true',
+  // Allows open demo even when real mothers exist (their data would be visible to anyone with the link).
+  demoOpenAllowReal: String(env.DEMO_OPEN_ALLOW_REAL || '').toLowerCase() === 'true',
   // Emergency transport. When an alert is raised, the nearest registered drivers are sent a pickup SMS.
   transport: {
     autoDispatch: env.TRANSPORT_AUTO_DISPATCH !== 'false',
