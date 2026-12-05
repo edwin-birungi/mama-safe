@@ -179,6 +179,7 @@ function createServer(db) {
   route('GET', '/api/config', () => ({
     json: {
       ussdCode: config.ussdCode, smsNumber: config.smsNumber, emergencyNumber: config.emergencyNumber, countryCode: config.countryCode,
+      demoOpen: demoOpenAllowed(),
       googleMapsKey: config.googleMapsKey, googleMapId: config.googleMapId, helplines: helplines.lines, helplinesChecked: helplines.researched_on
     }
   }));
@@ -463,6 +464,33 @@ function createServer(db) {
   });
 
   // Staff account creation and sign-in. Shared dashboard credentials remain usable during migration.
+  // ---- Open demo: no sign-in. Sandboxed accounts only, and never when real mothers are in the database.
+  function demoOpenAllowed() {
+    if (!config.demoOpen) return false;
+    if (config.demoOpenAllowReal) return true;
+    return db.prepare('SELECT COUNT(*) AS n FROM mothers WHERE phone != ?').get(demo.OPEN_PHONE).n === 0;
+  }
+  function demoOpenGuard() {
+    if (!demoOpenAllowed()) throw new HttpError(403, 'Open demo is off.');
+  }
+  route('POST', '/api/demo/open', () => {
+    demoOpenGuard();
+    let m = mothersSvc.byPhone(db, demo.OPEN_PHONE);
+    if (!m) {
+      const fac = db.prepare('SELECT id FROM facilities ORDER BY open24 DESC, id LIMIT 1').get();
+      const lmp = new Date(Date.now() - 140 * 86400000).toISOString().slice(0, 10);
+      m = mothersSvc.create(db, { phone: demo.OPEN_PHONE, name: 'Demo mother', lmp, facilityId: fac ? fac.id : null, contactPhone: '+256700000098', channel: 'web' });
+      mothersSvc.update(db, m.id, { contactVerifiedAt: new Date().toISOString() });
+    }
+    return { json: auth.issueToken(db, demo.OPEN_PHONE, Date.now()) };
+  });
+  route('POST', '/api/admin/demo/open', () => {
+    demoOpenGuard();
+    const email = 'demo-staff@mamasafe.invalid';
+    const acct = db.prepare('SELECT id, email, name FROM staff_accounts WHERE email = ? COLLATE NOCASE').get(email);
+    if (!acct) return { json: staffAuth.register(db, { name: 'Demo staff', email, password: require('crypto').randomBytes(24).toString('hex') }) };
+    return { json: { token: staffAuth.issueSession(db, { staffId: acct.id }), staff: acct } };
+  });
   route('POST', '/api/admin/account/register', ({ body, ip }) => {
     if (limited('staff-register:' + ip, 8)) throw new HttpError(429, 'Too many attempts. Try again in a minute.');
     const name = String(body.name || '').trim().slice(0, 80);

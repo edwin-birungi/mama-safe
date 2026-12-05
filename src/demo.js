@@ -9,16 +9,20 @@ const { normalizePhone } = require('./phone');
 
 const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 const MIN_CODE = 8;
+// The one phone number used by open demo (no sign-in). It is always a sandboxed demo number.
+const OPEN_PHONE = '+256700000099';
 const fails = new Map(); // phone -> { n, until }
 
 function phones() {
-  return String(config.demo.phones || '').split(/[,;\s]+/).map((p) => normalizePhone(p)).filter(Boolean);
+  const list = String(config.demo.phones || '').split(/[,;\s]+/).map((p) => normalizePhone(p)).filter(Boolean);
+  return config.demoOpen ? [...list, OPEN_PHONE] : list;
 }
-const enabled = () => String(config.demo.code || '').length >= MIN_CODE && phones().length > 0;
+const enabled = () => config.demoOpen || (String(config.demo.code || '').length >= MIN_CODE && phones().length > 0);
 const isDemoPhone = (phone) => enabled() && phones().includes(phone);
 
 // { ok } or { error }. Ten wrong tries lock that number for 15 minutes.
 function check(phone, code, now = Date.now()) {
+  if (String(config.demo.code || '').length < MIN_CODE) return { error: 'Wrong demo access code.' }; // no code set: nobody can use one
   const f = fails.get(phone);
   if (f && f.until && now < f.until) return { error: 'Too many wrong tries. Wait 15 minutes.' };
   const a = Buffer.from(sha(String(code || '').trim())), b = Buffer.from(sha(String(config.demo.code)));
@@ -28,4 +32,4 @@ function check(phone, code, now = Date.now()) {
   return { error: 'Wrong demo access code.' };
 }
 
-module.exports = { enabled, isDemoPhone, check, phones, MIN_CODE, resetFails: () => fails.clear() };
+module.exports = { enabled, isDemoPhone, check, phones, MIN_CODE, OPEN_PHONE, resetFails: () => fails.clear() };

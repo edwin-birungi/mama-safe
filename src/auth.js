@@ -165,4 +165,4 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(x, y);
 }
 
-module.exports = { requestOtp, verifyOtp, checkOtp, phoneForToken, safeEqual, registerPassword, loginPassword, setPassword, recoverPassword, PASSWORD_MIN };
+module.exports = { issueToken, requestOtp, verifyOtp, checkOtp, phoneForToken, safeEqual, registerPassword, loginPassword, setPassword, recoverPassword, PASSWORD_MIN };

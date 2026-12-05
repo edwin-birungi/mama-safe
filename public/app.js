@@ -129,6 +129,7 @@
   function signOut() {
     token = null; me = null; authMode = 'login'; authDraft = {};
     store.del('ms_token');
+    if (cfg && cfg.demoOpen) { location.reload(); return; } // open demo: there is no sign-in screen
     go('auth');
   }
 
@@ -1287,6 +1288,10 @@
   (async function start() {
     if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
     try { cfg = await api('/api/config'); } catch { /* offline: defaults */ }
+    // Open demo (a setting on the server): skip sign-in and go straight to the demo mother's Home.
+    if (!token && cfg && cfg.demoOpen) {
+      try { const r = await api('/api/demo/open', { method: 'POST' }); token = r.token; store.set('ms_token', token); } catch { /* fall back to sign-in */ }
+    }
     if (!token) return go('auth');
     // A returning mother never sees the sign-in screen: show a short loading screen, then Home.
     show('<div class="splash" role="status" aria-label="Loading MamaSafe"><img src="/logo.png" alt="" width="72" height="72"><p>MamaSafe</p></div>', true);

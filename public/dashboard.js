@@ -262,12 +262,25 @@
   $('#staff-logout').onclick = async () => {
     try { await j('/api/admin/account/logout', { method: 'POST' }); } catch { /* clear local access even if offline */ }
     staffToken = null; staffStore.del();
-    showSignIn(); setAuthMode('login');
+    setAuthMode('login'); await enterOrSignIn();
   };
 
+  // Open demo (a setting on the server): enter as the demo staff account, with no sign-in screen.
+  async function enterOrSignIn() {
+    try {
+      const c = await (await fetch('/api/config')).json();
+      if (c.demoOpen) {
+        const d = await j('/api/admin/demo/open', { method: 'POST' });
+        staffToken = d.token; staffStore.set(staffToken);
+        showDashboard(d.staff);
+        return;
+      }
+    } catch { /* fall back to sign-in */ }
+    showSignIn();
+  }
   (async () => {
-    if (!staffToken) { showSignIn(); return; }
+    if (!staffToken) { await enterOrSignIn(); return; }
     try { const d = await j('/api/admin/session'); showDashboard(d.staff); }
-    catch { staffToken = null; staffStore.del(); showSignIn(); }
+    catch { staffToken = null; staffStore.del(); await enterOrSignIn(); }
   })();
 })();

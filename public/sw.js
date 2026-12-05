@@ -1,7 +1,7 @@
 'use strict';
 // Caches the app shell so MamaSafe opens (and shows the SOS call/SMS fallback) with no signal.
 // API calls are never cached.
-const CACHE = 'mamasafe-shell-v26';
+const CACHE = 'mamasafe-shell-v27';
 const SHELL = ['/', '/app.js', '/style.css', '/manifest.webmanifest', '/icon.png', '/logo.png'];
 
 self.addEventListener('install', (e) => {
