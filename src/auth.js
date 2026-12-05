@@ -35,11 +35,14 @@ function recoveryHash(code) {
   return crypto.createHash('sha256').update(normalized).digest('hex');
 }
 
-function registerPassword(db, { phone, email = null, password }, now = Date.now()) {
+function registerPassword(db, { phone, email = null, password, confirmationCode }, now = Date.now()) {
   const p = String(password || '');
   if (p.length < PASSWORD_MIN || p.length > 128) return { error: `Choose a password between ${PASSWORD_MIN} and 128 characters.`, status: 400 };
   if (db.prepare('SELECT phone FROM accounts WHERE phone = ?').get(phone)) return { error: 'An account already uses this phone. Sign in instead.', status: 409 };
   if (email && db.prepare('SELECT phone FROM accounts WHERE email = ? COLLATE NOCASE').get(email)) return { error: 'An account already uses this email. Sign in instead.', status: 409 };
+  if (!String(confirmationCode || '').trim()) return { error: 'Enter the confirmation code sent to your phone.', status: 400 };
+  const confirmed = checkOtp(db, phone, confirmationCode, now);
+  if (confirmed.error) return { error: confirmed.error, status: 400 };
   // A mother may already have a profile from the older OTP/USSD flow. Let her
   // attach a password account to that same phone; the registration route will
   // recognize the existing profile and take her straight to Home.

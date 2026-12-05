@@ -3,6 +3,7 @@
 // code. She types the code in, which proves the number is real and the person agreed to be alerted.
 // Same safeguards as the sign-in code: hashed, expires in 10 minutes, 5 wrong tries, 3 codes per hour.
 const crypto = require('crypto');
+const config = require('./config');
 const sms = require('./sms');
 const demo = require('./demo');
 const mothersSvc = require('./mothers');
@@ -15,6 +16,9 @@ const hashFor = (motherId, phone, code) => sha(`contact:${motherId}:${phone}:${S
 function requestCode(db, mother, now = Date.now()) {
   if (!mother.contact_phone) return { error: 'Add an emergency contact number first.' };
   if (mother.contact_verified_at) return { error: 'Your emergency contact is already confirmed.' };
+  if (!demo.isDemoPhone(mother.phone) && config.env === 'production' && !sms.configured()) {
+    return { error: 'SMS delivery is unavailable. Please try again later.', status: 503 };
+  }
   const row = db.prepare('SELECT * FROM contact_codes WHERE mother_id = ?').get(mother.id);
   const inWindow = row && now - row.window_start < HOUR;
   if (inWindow && row.sent_count >= 3) return { error: 'Too many codes sent. Try again in an hour.', limited: true };
