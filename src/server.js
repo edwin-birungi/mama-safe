@@ -265,9 +265,8 @@ function createServer(db) {
   // Wait briefly for the SMS provider, so a failed send is shown now instead of a code that never arrives.
   async function smsFailed(id) {
     if (!sms.configured() || !id) return false;
-    // Wait slightly longer than the provider's 15-second request timeout so a failed
-    // delivery is reported before signup decides whether it needs an OTP step.
-    await Promise.race([sms.settled(id), new Promise((r) => setTimeout(r, 16000).unref())]);
+    // Both configured providers may be tried, each with a 15-second request timeout.
+    await Promise.race([sms.settled(id), new Promise((r) => setTimeout(r, 31000).unref())]);
     const row = db.prepare('SELECT status FROM outbox WHERE id = ?').get(id);
     return !!row && row.status === 'failed';
   }
@@ -280,7 +279,7 @@ function createServer(db) {
     const email = String(body.email || '').trim().toLowerCase();
     if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new HttpError(400, 'Enter a valid email address, or leave it blank.');
     if (String(body.password || '').length < auth.PASSWORD_MIN) throw new HttpError(400, `Choose a password of at least ${auth.PASSWORD_MIN} characters.`);
-    const result = auth.registerPassword(db, { phone, email: email || null, password: body.password });
+    const result = auth.registerPassword(db, { phone, email: email || null, password: body.password, confirmationCode: body.code });
     if (result.error) throw new HttpError(result.status, result.error);
     const mother = mothersSvc.byPhone(db, phone);
     return { status: 201, json: { token: result.token, recoveryCode: result.recoveryCode, registered: !!mother } };
@@ -336,12 +335,13 @@ function createServer(db) {
     if (limited('otp:' + ip, 10)) throw new HttpError(429, 'Slow down and try again soon.');
     const phone = normalizePhone(body.phone);
     if (!phone) throw new HttpError(400, 'Enter a valid phone number.');
-    if (!sms.configured() && config.env === 'production') return { json: { ok: true, phone, verificationSkipped: true } };
+    if (!sms.configured() && config.env === 'production' && !demo.isDemoPhone(phone)) {
+      throw new HttpError(503, 'Phone verification is unavailable. Please try again later.');
+    }
     const r = auth.requestOtp(db, phone);
     if (r.error) throw new HttpError(429, r.error);
     if (r.demo) return { json: { ok: true, phone, demo: true } };
     if (await smsFailed(r.smsId)) {
-      if (config.env === 'production') return { json: { ok: true, phone, verificationSkipped: true } };
       throw new HttpError(502, 'We could not send the SMS right now. Please try again in a minute.');
     }
     // Development convenience only: never returned in production.
@@ -447,7 +447,7 @@ function createServer(db) {
     if (!mother) throw new HttpError(404, 'Register first.');
     if (limited('contact:' + ip, 10)) throw new HttpError(429, 'Slow down and try again soon.');
     const r = contact.requestCode(db, mother);
-    if (r.error) throw new HttpError(r.limited ? 429 : 400, r.error);
+    if (r.error) throw new HttpError(r.status || (r.limited ? 429 : 400), r.error);
     if (r.demo) return { json: { ok: true, sentTo: r.to, devCode: r.code, demo: true } };
     if (await smsFailed(r.smsId)) throw new HttpError(502, 'We could not text that number right now. Please try again in a minute.');
     // Development convenience only: never returned in production.
@@ -669,7 +669,7 @@ function main() {
   } else if (config.env !== 'production' && !config.dashboard.pass) {
     console.warn('DEVELOPMENT: staff account creation is open; dashboard data still requires sign-in.');
   }
-  if (!sms.configured()) console.warn('SMS is in DRY-RUN mode: messages are recorded but not sent. Set UGSMS_API_KEY (and UGSMS_SENDER_ID) to send.');
+  if (!sms.configured()) console.warn('SMS is in DRY-RUN mode: messages are recorded but not sent. Set EGOSMS_USERNAME and EGOSMS_PASSWORD to send.');
   const server = createServer(db);
   server.listen(config.port, () => console.log(`MamaSafe listening on http://localhost:${config.port}`));
   const tick = () => { try { const n = reminders.run(db); if (n) console.log(`Queued ${n} visit reminder(s).`); } catch (e) { console.error('reminders failed', e); } };

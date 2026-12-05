@@ -16,18 +16,20 @@ No database server and no `npm install`: it uses Node 22's built-in SQLite and H
 ```bash
 node -v        # must be 22.5 or newer
 npm start      # http://localhost:3000
-npm test       # 110 tests
+npm test       # 128 tests
 ```
 
-On first start (development mode) it loads **22 real Ugandan hospitals** (`seed/facilities.uganda.csv`, see *Facility data* below) and runs SMS in **dry-run mode**: every message is recorded and visible in the dashboard's *Messages* tab, but nothing is actually sent. Web accounts use a password; phone is required and email is optional. Passwords are stored as salted scrypt hashes. Phone numbers and email addresses are not verified. Each account gets a one-time recovery code at signup; save it to reset the password later. Email/SMS verification still needs a messaging provider.
+On first start (development mode) it loads **22 real Ugandan hospitals** (`seed/facilities.uganda.csv`, see *Facility data* below) and runs SMS in **dry-run mode**: every message is recorded and visible in the dashboard's *Messages* tab, but nothing is actually sent. Web accounts use a password; phone is required and email is optional. Signup sends a one-time confirmation code by SMS to verify phone ownership. Development displays the code in the app; production requires a working SMS provider. Passwords are stored as salted scrypt hashes. Each account gets a one-time recovery code at signup; save it to reset the password later. Email addresses are not verified.
 
 Try it:
 1. Open `http://localhost:3000`, create an account with a phone number, optional email, and password, then complete the pregnancy profile.
 2. Open `http://localhost:3000/dashboard` in another tab. Press **SOS** in the app. The alert appears; click *I am acting on this*.
 3. Simulate a feature phone:
    ```bash
-   curl -d 'phoneNumber=+256712345678&text='        localhost:3000/ussd      # main menu
-   curl -d 'phoneNumber=+256712345678&text=1'       localhost:3000/ussd      # register
+   curl -d 'phoneNumber=+256712345678&text='        localhost:3000/ussd      # language menu
+   curl -d 'phoneNumber=+256712345678&text=1'       localhost:3000/ussd      # English main menu
+   curl -d 'phoneNumber=+256712345678&text=1*1'     localhost:3000/ussd      # English -> register
+   curl -d 'phoneNumber=+256712345678&text=2*1'     localhost:3000/ussd      # Luganda -> register
    curl -d 'from=+256712345678&text=HELP'           localhost:3000/sms/inbound
    ```
 
@@ -38,22 +40,18 @@ Open the same site and choose **Facility staff** in the header, or go directly t
 Staff setup in the dashboard:
 1. In **Facilities**, confirm each clinic's main, emergency and toll-free numbers. Add the monitored mobile `alert_phone` that should receive SOS texts, and set whether it is open 24 hours. A facility without `alert_phone` still appears in Care, but MamaSafe cannot text it about an emergency.
 2. In **Transport**, add providers who agreed to be listed and contacted: name, type, mobile number, and district. Add their base latitude/longitude and service radius for GPS-based distance matching. District is required so mothers on USSD or without GPS can still match transport. Providers added here are saved in the same SQLite database the mother app reads.
-3. To send real SMS, configure UGSMS (`UGSMS_API_KEY`, and `UGSMS_SENDER_ID`, which defaults to `MamaSafe`; Africa's Talking `AT_*` is still needed for USSD and texts mothers send in) and the SMS/USSD callback URLs under **Going live**. Without those settings, the dashboard shows dry-run messages but does not contact facilities or providers.
+3. To send real SMS, configure EgoSMS (`EGOSMS_USERNAME`, `EGOSMS_PASSWORD`, optional `EGOSMS_SENDER_ID`). In development without credentials, messages are dry-run; in production they are marked failed in the outbox instead of being reported as sent.
 
 Keep `data/mamasafe.db` on persistent storage and back it up. Staff accounts and sessions are stored in this database. Accounts currently share the same dashboard permissions, so only invite people authorized to see maternal alerts and provider contact details. Set `STAFF_INVITE_CODE` to a long random value, for example one generated with `openssl rand -hex 24`.
 
 ## Going live
 
-1. **Africa's Talking account** (https://africastalking.com). Create an app, then request:
-   - a **USSD code** (shared codes like `*384*xxxx#` are quick to get; a dedicated `*123#`-style code needs the regulator and each network operator),
-   - an **SMS shortcode or sender ID**, and ideally **zero-rated / toll-free** replies, otherwise mothers pay to ask for help.
-2. **Callback URLs** in the Africa's Talking dashboard (use HTTPS):
-   - USSD: `https://YOUR-DOMAIN/ussd?key=YOUR_WEBHOOK_KEY`
-   - Incoming SMS: `https://YOUR-DOMAIN/sms/inbound?key=YOUR_WEBHOOK_KEY`
+1. **EgoSMS account** (Pahappa Comms): configure `EGOSMS_USERNAME`, `EGOSMS_PASSWORD`, and, if enabled on your account, `EGOSMS_SENDER_ID`.
+2. **Optional inbound SMS/USSD gateway.** If you use a gateway for incoming SMS or USSD, point its HTTPS callbacks to `/sms/inbound` and `/ussd`. The SMS route expects `from` and `text`; USSD expects `phoneNumber` and `text`. Add `?key=YOUR_WEBHOOK_KEY` to both URLs and set the matching `WEBHOOK_KEY`.
 3. **Facility data and Google Maps.** See the next section.
 4. **Host it.** Any small server works. `Dockerfile` included. Put it behind HTTPS (Caddy, nginx, a platform's built-in TLS), set `TRUST_PROXY=true`, mount `data/` on persistent storage and **back it up**.
-5. **Set the environment** (see `.env.example`): `MAMASAFE_ENV=production`, `GOOGLE_MAPS_API_KEY`, `STAFF_INVITE_CODE`, `WEBHOOK_KEY`, `UGSMS_API_KEY`, `UGSMS_SENDER_ID`, `AT_USERNAME`, `AT_API_KEY`, `USSD_CODE`, `SMS_NUMBER`.
-6. Test with the Africa's Talking **sandbox** (`AT_SANDBOX=true`) and a USSD simulator before real mothers use it.
+5. **Set the environment** (see `.env.example`): `MAMASAFE_ENV=production`, `GOOGLE_MAPS_API_KEY`, `STAFF_INVITE_CODE`, `WEBHOOK_KEY`, `EGOSMS_USERNAME`, `EGOSMS_PASSWORD`, `EGOSMS_SENDER_ID`, `USSD_CODE`, `SMS_NUMBER`.
+6. Send a test message to a number you control before enabling SMS workflows for real mothers.
 
 ## Facility data, Google Maps and contact numbers
 
@@ -136,8 +134,8 @@ Limits you should know about:
 
 ## How it works
 
-- **USSD** is stateless: the gateway sends every answer so far (`2*5*1`); we replay it through a small state machine (`src/ussd.js`). Every screen is tested to fit the 182-character limit.
-- **Web account sign-in** uses a phone number or optional email address plus password. Sign in with either identifier. A phone number is required to create a maternal care profile; email is an alternate sign-in identifier. Password recovery uses the one-time recovery code shown at signup. Phone ownership is not verified during account creation.
+- **USSD** is stateless: the gateway sends every answer so far (`1*2*5*1`); the first answer selects English, Luganda, Acholi, Kiswahili or Ateso, then we replay the rest through a small state machine (`src/ussd.js`). Localized strings live in `src/ussdLanguages.js`; current non-English wording is demo draft copy and needs fluent-speaker and clinical review before real use. Staff alerts stay English.
+- **Web account sign-in** uses a phone number or optional email address plus password. Sign in with either identifier. A phone number is required to create a maternal care profile; email is an alternate sign-in identifier. Signup confirms phone ownership with a one-time code sent by SMS. Password recovery uses the one-time recovery code shown at signup.
 - **Emergency alert** (`src/alerts.js`): saves an alert, SMSes the facility's alert mobile if it has one (they reply `ACK 12`), SMSes the emergency contact, and confirms to the mother. Repeated taps within 5 minutes do not page twice. Facility choice: nearest **24-hour** facility when GPS is available; otherwise her own facility if it is 24-hour, else a 24-hour one in her area.
 - **Reminders** (`src/reminders.js`): 3 days before, 1 day before and on the day of the next visit, 08:00 to 19:00 East Africa time, each sent once. Visits follow the 8-contact WHO schedule (weeks 12, 20, 26, 30, 34, 36, 38, 40).
 - **Triage** (`src/triage.js`): danger signs → *emergency*, check-up-soon signs → *urgent*, common symptoms → *mild*.
@@ -148,11 +146,11 @@ Limits you should know about:
 ## Before real mothers use it (please read)
 
 - **Clinical review is required.** The danger-sign list, advice wording and visit schedule are reasonable defaults, not clinical guidance. Have a qualified clinician or the national maternal health programme review and sign off `src/triage.js` and `src/schedule.js`.
-- **Live SMS is untested.** The Africa's Talking calls follow their documented API but were not run against a real account (this was built without network access to it). Test in their sandbox first.
+- **Live SMS is untested.** EgoSMS delivery is tested against a simulated API, not a live account. Verify credentials and delivery to a number you control before enabling SMS workflows for real mothers.
 - **No guaranteed ambulance.** An alert tells the facility, the emergency contact and the mother, and asks nearby registered drivers to collect her (see *Emergency transport*), but nothing books a vehicle. Agree a response protocol with each facility.
 - **Facilities must respond.** An alert nobody reads is dangerous. Decide who watches the dashboard and phones, and what happens when an alert is not acknowledged (escalation is not built yet).
 - **USSD has no GPS.** Alerts from basic phones carry no coordinates, only her registered facility and area.
-- **Languages.** Everything is in English. Add Luganda, Kiswahili and others with native-speaking translators; do not machine-translate medical advice.
+- **Languages.** The USSD demo starts with English, Luganda, Acholi, Kiswahili and Ateso choices. Non-English copy is draft demo text and must be checked by fluent speakers and a qualified clinician before real mothers rely on it. Staff alerts and records remain in English.
 - **Health data is sensitive.** Get legal advice on consent and data protection (in Uganda, the Data Protection and Privacy Act 2019), restrict dashboard access, and keep backups encrypted.
 - **Maps.** The Google Maps path was tested only against a stand-in for the Google library (I had no key or network access): check it with your own key. The OpenStreetMap fallback loads Leaflet from a CDN; for heavy use self-host it and use a tile provider. The list and call buttons work without any map.
 - **Dashboard login** is one shared password. Per-facility accounts, audit logging and unacknowledged-alert escalation are the next things to add.
@@ -166,5 +164,5 @@ public/         mother web app (PWA) and facility dashboard
 seed/           curated Uganda hospitals and national helplines (read-only reference data)
 data/           the SQLite file (created on first run)
 scripts/        facility and transport importers
-test/           110 tests: npm test
+test/           128 tests: npm test
 ```

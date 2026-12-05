@@ -194,6 +194,10 @@
     const fields = registering
       ? `<label for="phone" style="margin-top:0">Phone number</label>
           <input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="0712 345 678" value="${esc(authDraft.phone || authPrefill || '')}" required>
+          <button class="ghost full" id="requestConfirmationCode" type="button">Send confirmation code</button>
+          <label for="confirmationCode">Confirmation code</label>
+          <input id="confirmationCode" type="text" inputmode="numeric" autocomplete="one-time-code" required>
+          <p class="muted auth-note">We’ll text a code to confirm you own this number. It expires in 10 minutes.</p>
           <label for="email">Email <span class="muted">(optional)</span></label>
           <input id="email" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" value="${esc(authDraft.email || '')}">
           <label for="password">Create a password <span class="muted">(at least 8 characters)</span></label><input id="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
@@ -238,8 +242,27 @@
     document.querySelectorAll('[data-auth]').forEach((b) => { b.onclick = () => { authMode = b.dataset.auth; authDraft = {}; renderAuth(); }; });
     if ($('#forgotPassword')) $('#forgotPassword').onclick = () => { authMode = 'recover'; renderAuth(); };
     if ($('#backToLogin')) $('#backToLogin').onclick = () => { authMode = 'login'; renderAuth(); };
+    if ($('#requestConfirmationCode')) $('#requestConfirmationCode').onclick = async () => {
+      const phone = $('#phone').value.trim();
+      if (!phone) return say('Enter your phone number first.', true);
+      const btn = $('#requestConfirmationCode');
+      btn.disabled = true;
+      try {
+        const r = await api('/api/otp/request', { method: 'POST', body: { phone } });
+        $('#confirmationCode').inputMode = r.demo ? 'text' : 'numeric';
+        if (r.demo) {
+          say('Enter the demo access code configured for this phone.');
+        } else if (r.devCode) say(`Development confirmation code: ${r.devCode}`);
+        else say(`Confirmation code sent to ${phone}.`);
+        $('#confirmationCode').focus();
+      } catch (err) {
+        say(err.message, true);
+      } finally {
+        btn.disabled = false;
+      }
+    };
     const finishRegistration = async () => {
-      const r = await api('/api/account/register', { method: 'POST', body: { phone: authDraft.phone, email: authDraft.email, password: authDraft.password } });
+      const r = await api('/api/account/register', { method: 'POST', body: { phone: authDraft.phone, email: authDraft.email, password: authDraft.password, code: authDraft.code } });
       token = r.token; store.set('ms_token', token);
       recoveryCodeToShow = r.recoveryCode; recoveryNext = 'profile'; authMode = 'recovery-code'; authDraft = {}; renderAuth();
     };
@@ -250,7 +273,7 @@
       btn.disabled = true;
       try {
         if (registering) {
-          authDraft = { phone: $('#phone').value.trim(), email: $('#email').value.trim(), password: $('#password').value };
+          authDraft = { phone: $('#phone').value.trim(), email: $('#email').value.trim(), password: $('#password').value, code: $('#confirmationCode').value.trim() };
           await finishRegistration();
           return;
         }

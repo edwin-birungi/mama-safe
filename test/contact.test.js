@@ -8,6 +8,7 @@ const alerts = require('../src/alerts');
 const auth = require('../src/auth');
 const ussd = require('../src/ussd');
 const smsCommands = require('../src/smsCommands');
+const config = require('../src/config');
 const { freshDb, isoAgo, outbox } = require('./helpers');
 
 const PHONE = '+256712345678', CONTACT = '+256700111222';
@@ -97,6 +98,29 @@ test('no contact saved: nothing is sent', () => {
   const { db, mother } = setup({ contactPhone: null });
   assert.match(contact.requestCode(db, mother).error, /Add an emergency contact/);
   assert.equal(outbox(db).length, 0);
+});
+
+test('production does not create or claim a contact code when SMS is unavailable', () => {
+  const { db, mother } = setup();
+  const saved = {
+    env: config.env,
+    egoUsername: config.egosms.username,
+    egoPassword: config.egosms.password
+  };
+  config.env = 'production';
+  config.egosms.username = '';
+  config.egosms.password = '';
+  try {
+    const result = contact.requestCode(db, mother);
+    assert.equal(result.status, 503);
+    assert.match(result.error, /SMS delivery is unavailable/);
+    assert.equal(db.prepare('SELECT COUNT(*) AS n FROM contact_codes').get().n, 0);
+    assert.equal(outbox(db).length, 0);
+  } finally {
+    config.env = saved.env;
+    config.egosms.username = saved.egoUsername;
+    config.egosms.password = saved.egoPassword;
+  }
 });
 
 test('emergency alerts still reach an unconfirmed contact (safety first), and the dashboard says so', () => {
@@ -191,13 +215,26 @@ test('API: request a code for the contact, confirm it, and the profile shows it'
 });
 
 test('API: the code is never returned in production', async (t) => {
-  const config = require('../src/config');
   const { base, token, close } = await start();
   t.after(close);
+  const saved = {
+    env: config.env,
+    egoUsername: config.egosms.username,
+    egoPassword: config.egosms.password
+  };
+  const realFetch = globalThis.fetch;
   config.env = 'production';
+  config.egosms.username = 'test-user';
+  config.egosms.password = 'test-password';
+  globalThis.fetch = async () => new Response(JSON.stringify({ Status: 'OK' }), { status: 200 });
   try {
     const req = await api(base, '/api/contact/request', { method: 'POST', token });
     assert.equal(req.status, 200);
     assert.equal(req.body.devCode, undefined);
-  } finally { config.env = 'development'; }
+  } finally {
+    config.env = saved.env;
+    config.egosms.username = saved.egoUsername;
+    config.egosms.password = saved.egoPassword;
+    globalThis.fetch = realFetch;
+  }
 });

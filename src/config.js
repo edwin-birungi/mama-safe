@@ -11,21 +11,14 @@ module.exports = {
   emergencyNumber: env.EMERGENCY_NUMBER || '999',
   ussdCode: env.USSD_CODE || '*123#',
   smsNumber: env.SMS_NUMBER || '',
-  // UGSMS (https://sms.ugmail.co), the main way MamaSafe sends SMS in Uganda. Mothers see the sender name
-  // (senderId, up to 11 letters or digits) instead of a number. The name must be approved on your UGSMS account.
-  ugsms: {
-    apiKey: env.UGSMS_API_KEY || '',
-    senderId: (env.UGSMS_SENDER_ID || 'MamaSafe').slice(0, 11),
-    baseUrl: (env.UGSMS_BASE_URL || 'https://sms.ugmail.co/api/v1').replace(/\/+$/, '')
-  },
-  // Africa's Talking (https://africastalking.com). Still used for USSD and for texts mothers send in, and as a
-  // backup for sending if UGSMS is not set up. Without these, SMS runs in dry-run mode:
-  // messages are written to the outbox table and shown on the dashboard but not sent.
-  at: {
-    username: env.AT_USERNAME || '',
-    apiKey: env.AT_API_KEY || '',
-    senderId: env.AT_SENDER_ID || '',
-    sandbox: env.AT_SANDBOX === 'true'
+  // EgoSMS (Pahappa Comms, https://developers.pahappa.com), the main way MamaSafe sends SMS in Uganda.
+  // Username and password: Comms dashboard > Settings > API Settings. The sender name (up to 11 characters)
+  // must be configured on your Comms account; leave it empty to use their default.
+  egosms: {
+    username: env.EGOSMS_USERNAME || '',
+    password: env.EGOSMS_PASSWORD || '',
+    senderId: (env.EGOSMS_SENDER_ID || '').slice(0, 11),
+    url: env.EGOSMS_URL || 'https://comms.egosms.co/api/v1/json/'
   },
   // Google Maps JavaScript API key (restrict it to your site's referrer in Google Cloud). Without it the
   // app falls back to OpenStreetMap, and every facility still has a Google Maps directions link.

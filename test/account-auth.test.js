@@ -26,8 +26,10 @@ test('mother account can register, complete a profile, and return by email or ph
   const { base, close } = await start();
   t.after(close);
 
+  const requested = await json(base, '/api/otp/request', { method: 'POST', body: { phone: '0712 345 678' } });
+  assert.equal(requested.status, 200);
   const created = await json(base, '/api/account/register', {
-    method: 'POST', body: { phone: '0712 345 678', email: 'amina@example.org', password: 'mother-pass-123' }
+    method: 'POST', body: { phone: '0712 345 678', email: 'amina@example.org', password: 'mother-pass-123', code: requested.body.devCode }
   });
   assert.equal(created.status, 201);
   assert.match(created.body.token, /^[a-f0-9]{64}$/);
@@ -97,13 +99,23 @@ test('staff sessions stay valid across browser returns and expire after 90 days'
   assert.equal(staffAuth.current(db, session.token, createdAt + 90 * 24 * 60 * 60 * 1000 + 1), null);
 });
 
-test('an account can be created and used without SMS verification', async (t) => {
+test('account registration requires a valid phone confirmation code', async (t) => {
   const { base, db, close } = await start();
   t.after(close);
   const body = { phone: '0712345678', password: 'mother-pass-123' };
-  const created = await json(base, '/api/account/register', { method: 'POST', body });
+  const missing = await json(base, '/api/account/register', { method: 'POST', body });
+  assert.equal(missing.status, 400);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM accounts').get().n, 0);
+
+  const requested = await json(base, '/api/otp/request', { method: 'POST', body: { phone: body.phone } });
+  const wrong = await json(base, '/api/account/register', { method: 'POST', body: { ...body, code: '000000' === requested.body.devCode ? '111111' : '000000' } });
+  assert.equal(wrong.status, 400);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM accounts').get().n, 0);
+
+  const created = await json(base, '/api/account/register', { method: 'POST', body: { ...body, code: requested.body.devCode } });
   assert.equal(created.status, 201);
   assert.equal(db.prepare('SELECT COUNT(*) n FROM accounts').get().n, 1);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM otps').get().n, 0);
   const login = await json(base, '/api/account/login', {
     method: 'POST', body: { identifier: '0712345678', password: 'mother-pass-123' }
   });
@@ -111,11 +123,12 @@ test('an account can be created and used without SMS verification', async (t) =>
   assert.match(login.body.token, /^[a-f0-9]{64}$/);
 });
 
-test('a phone with an existing care profile can create a password account without SMS verification', async (t) => {
+test('a phone with an existing care profile can create a password account after phone confirmation', async (t) => {
   const { base, db, close } = await start();
   t.after(close);
   require('../src/mothers').create(db, { phone: '+256712345678', name: 'Amina Nansubuga', lmp: isoAgo(168), facilityId: 1, channel: 'app' });
-  const created = await json(base, '/api/account/register', { method: 'POST', body: { phone: '0712345678', password: 'mother-pass-123' } });
+  const requested = await json(base, '/api/otp/request', { method: 'POST', body: { phone: '0712345678' } });
+  const created = await json(base, '/api/account/register', { method: 'POST', body: { phone: '0712345678', password: 'mother-pass-123', code: requested.body.devCode } });
   assert.equal(created.status, 201);
   assert.equal(created.body.registered, true);
   const login = await json(base, '/api/account/login', { method: 'POST', body: { identifier: '0712345678', password: 'mother-pass-123' } });
@@ -126,7 +139,8 @@ test('a phone with an existing care profile can create a password account withou
 test('registering needs no emergency contact; the profile then shows it is still to be added', async (t) => {
   const { base, close } = await start();
   t.after(close);
-  const created = await json(base, '/api/account/register', { method: 'POST', body: { phone: '0712345678', password: 'mother-pass-123' } });
+  const requested = await json(base, '/api/otp/request', { method: 'POST', body: { phone: '0712345678' } });
+  const created = await json(base, '/api/account/register', { method: 'POST', body: { phone: '0712345678', password: 'mother-pass-123', code: requested.body.devCode } });
   const reg = await json(base, '/api/register', { method: 'POST', token: created.body.token, body: { name: 'Amina Nansubuga', lmp: isoAgo(168), facilityId: 1 } });
   assert.equal(reg.status, 201);
   assert.equal(reg.body.mother.contactPhone, null);

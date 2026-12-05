@@ -1,5 +1,5 @@
 'use strict';
-// USSD menu for Africa's Talking style gateways.
+// USSD menu for gateways that POST phoneNumber and text fields.
 //
 // The gateway sends `text` = every answer so far joined by "*" ("" on the first request, "2*1" after
 // two answers). We keep NO session state: each request replays the answers through a small state
@@ -19,6 +19,7 @@ const payments = require('./payments');
 const sms = require('./sms');
 const messages = require('./messages');
 const { normalizePhone, local } = require('./phone');
+const ussdLanguages = require('./ussdLanguages');
 
 const PAGE1 = ['bleeding', 'fits', 'headache', 'movement'];
 const PAGE2 = ['belly', 'fluid', 'fever', 'breath', 'swelling', 'vomiting', 'mild'];
@@ -34,6 +35,9 @@ function step(st, input, env) {
   const n = num(input);
 
   switch (st.screen) {
+    case 'language':
+      if (n >= 1 && n <= ussdLanguages.languages.length) return go('main', { language: ussdLanguages.languages[n - 1].id });
+      return bad();
     case 'main':
       if (env.registered) {
         return { 1: go('visit'), 2: go('unwell1'), 3: go('clinic'), 4: go('sos'), 5: go('area_q', { purpose: 'find' }),
@@ -136,6 +140,8 @@ function render(st, env, mother, db) {
   const e = st.err ? st.err + '\n' : '';
   const fac = mother && mother.facility_id ? facilities.byId(db, mother.facility_id) : null;
   switch (st.screen) {
+    case 'language':
+      return e + 'Welcome to MamaSafe\nChoose language\n' + ussdLanguages.languages.map((l, i) => `${i + 1}. ${l.name}`).join('\n');
     case 'main':
       return env.registered
         ? 'MamaSafe\n1. My next visit\n2. I feel unwell\n3. My health facility\n4. EMERGENCY\n5. Find a hospital' + (env.payDue ? '\n6. Pay fee' : '') + (env.contactDue ? '\n7. Confirm contact' : '')
@@ -258,13 +264,20 @@ function handle(db, { phone, text }) {
     inArea: (a) => facilities.inArea(db, a)
   };
   const answers = text ? String(text).split('*') : [];
-  let st = { screen: 'main', data: {}, err: null };
+  // Gateways replay all answers for the current session. The first answer is
+  // always the language choice; the remaining path follows the normal menu.
+  if (!answers.length) return 'CON ' + render({ screen: 'language', data: {}, err: null }, env, mother, db);
+  const choice = num((answers.shift() || '').trim());
+  let st = { screen: 'language', data: {}, err: null };
+  st = step(st, String(choice), env);
+  if (!st.data.language) return 'CON ' + render({ screen: 'language', data: {}, err: 'Invalid choice.' }, env, mother, db);
   for (const a of answers) {
     st = step(st, a.trim(), env);
     if (st.action) break;
   }
-  if (st.action) return 'END ' + runAction(db, st.action, st, env, mother, p);
-  return 'CON ' + render(st, env, mother, db);
+  const language = st.data.language;
+  if (st.action) return 'END ' + ussdLanguages.translate(runAction(db, st.action, st, env, mother, p), language);
+  return 'CON ' + ussdLanguages.translate(render(st, env, mother, db), language);
 }
 
 module.exports = { handle, step, render, PAGE1, PAGE2 };
