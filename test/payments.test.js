@@ -191,6 +191,7 @@ test('HTTP: checkout needs sign-in, /pay/return ignores the URL status, mock pag
 
 // ---------------- MTN MoMo Request to Pay ----------------
 const ussd = require('../src/ussd');
+require('./helpers').ussdInEnglish(ussd);
 const smsCommands = require('../src/smsCommands');
 const tick = () => new Promise((r) => setImmediate(r));
 function momoOn(extra = {}) {

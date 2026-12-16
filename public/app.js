@@ -195,10 +195,10 @@
     const fields = registering
       ? `<label for="phone" style="margin-top:0">Phone number</label>
           <input id="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="0712 345 678" value="${esc(authDraft.phone || authPrefill || '')}" required>
-          <button class="ghost full" id="requestConfirmationCode" type="button">Send confirmation code</button>
+          ${cfg.requirePhoneCode ? `<button class="ghost full" id="requestConfirmationCode" type="button">Send confirmation code</button>
           <label for="confirmationCode">Confirmation code</label>
           <input id="confirmationCode" type="text" inputmode="numeric" autocomplete="one-time-code" required>
-          <p class="muted auth-note">We’ll text a code to confirm you own this number. It expires in 10 minutes.</p>
+          <p class="muted auth-note">We’ll text a code to confirm you own this number. It expires in 10 minutes.</p>` : ''}
           <label for="email">Email <span class="muted">(optional)</span></label>
           <input id="email" type="email" inputmode="email" autocomplete="email" placeholder="you@example.com" value="${esc(authDraft.email || '')}">
           <label for="password">Create a password <span class="muted">(at least 8 characters)</span></label><input id="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
@@ -274,7 +274,7 @@
       btn.disabled = true;
       try {
         if (registering) {
-          authDraft = { phone: $('#phone').value.trim(), email: $('#email').value.trim(), password: $('#password').value, code: $('#confirmationCode').value.trim() };
+          authDraft = { phone: $('#phone').value.trim(), email: $('#email').value.trim(), password: $('#password').value, code: $('#confirmationCode') ? $('#confirmationCode').value.trim() : '' };
           await finishRegistration();
           return;
         }

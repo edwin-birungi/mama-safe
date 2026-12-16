@@ -21,3 +21,13 @@ const isoAgo = (daysAgo) => schedule.fmt(schedule.addDays(schedule.localToday(),
 const outbox = (db) => db.prepare('SELECT * FROM outbox ORDER BY id').all();
 
 module.exports = { freshDb, ddmmyy, isoAgo, outbox };
+
+// USSD always opens with the language screen, and gateways replay every answer. Tests that exercise the
+// menus choose English (1) first, so they write the path the way a mother sees it after choosing a language.
+// `ussd.rawHandle` is the untouched handler, for tests of the language screen itself.
+function ussdInEnglish(ussd) {
+  if (ussd.rawHandle) return;
+  ussd.rawHandle = ussd.handle;
+  ussd.handle = (db, o) => ussd.rawHandle(db, { ...o, text: o.text ? '1*' + o.text : '1' });
+}
+module.exports.ussdInEnglish = ussdInEnglish;

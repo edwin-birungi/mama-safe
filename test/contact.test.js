@@ -7,6 +7,7 @@ const mothers = require('../src/mothers');
 const alerts = require('../src/alerts');
 const auth = require('../src/auth');
 const ussd = require('../src/ussd');
+require('./helpers').ussdInEnglish(ussd);
 const smsCommands = require('../src/smsCommands');
 const config = require('../src/config');
 const { freshDb, isoAgo, outbox } = require('./helpers');
