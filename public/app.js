@@ -35,8 +35,6 @@
   };
   // New users can register; returning users with a saved valid token go straight to Home.
   let authMode = 'login';
-  let recoveryCodeToShow = '';
-  let recoveryNext = 'login';
   let authPrefill = '';
   let authDraft = {};
 
@@ -162,35 +160,12 @@
   // ---------- sign in ----------
   function renderAuth() {
     nav.hidden = true;
-    if (authMode === 'recovery-code') {
-      show(`<div class="card recovery-card"><h1>Save your recovery code</h1>
-        <p class="muted">Keep this code somewhere private. If you forget your password, use it to reset it. It can only be used once; we’ll give you a new one after recovery.</p>
-        <p class="recovery-code" id="recoveryCode">${esc(recoveryCodeToShow)}</p>
-        <button class="ghost full" id="copyRecovery" type="button">Copy recovery code</button>
-        <button class="full" id="savedRecovery" type="button">Continue</button></div>`);
-      $('#copyRecovery').onclick = async () => {
-        try { await navigator.clipboard.writeText(recoveryCodeToShow); say('Recovery code copied.'); }
-        catch { say('Copy is unavailable here. Please copy the code above.', true); }
-      };
-      $('#savedRecovery').onclick = async () => {
-        const next = recoveryNext; recoveryCodeToShow = '';
-        if (next === 'profile' || next === 'home') {
-          try {
-            await loadMe();
-            go(me.registered ? 'home' : (next === 'profile' ? 'register' : 'home'));
-          }
-          catch (err) { say(err.message, true); }
-        } else { authMode = 'login'; renderAuth(); say('Password updated. Sign in with your new password.'); }
-      };
-      return;
-    }
-
     const registering = authMode === 'register';
     const loggingIn = authMode === 'login';
     const recovering = authMode === 'recover';
     const title = registering ? 'Create your account' : recovering ? 'Reset your password' : 'Welcome back';
     const sub = registering ? 'Create your account with a phone number, optional email, and password.'
-      : recovering ? 'Use your recovery code to continue.' : 'Sign in with your phone number or email and password.';
+      : recovering ? 'We will text a code to the phone on your account.' : 'Sign in with your phone number or email and password.';
     const submitText = registering ? 'Create account' : recovering ? 'Reset password' : 'Sign in';
     const fields = registering
       ? `<label for="phone" style="margin-top:0">Phone number</label>
@@ -205,7 +180,8 @@
           <label for="confirm">Confirm password</label><input id="confirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>`
       : `<label for="identifier" style="margin-top:0">Phone number or email</label>
           <input id="identifier" type="text" autocomplete="username" placeholder="Phone number or email" value="${esc(authPrefill)}" required>
-          ${recovering ? `<label for="recovery">Recovery code</label><input id="recovery" type="text" autocomplete="off" autocapitalize="characters" required>
+          ${recovering ? `<button class="ghost full" id="sendRecoveryCode" type="button">Send me a code by SMS</button>
+            <label for="recovery">Code from the SMS</label><input id="recovery" type="text" inputmode="numeric" autocomplete="one-time-code" required>
             <label for="password">New password</label><input id="password" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>
             <label for="confirm">Confirm new password</label><input id="confirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" required>`
             : `<label for="password">Password</label><input id="password" type="password" autocomplete="current-password" maxlength="128" required>`}`;
@@ -236,13 +212,22 @@
       <form id="accountForm" class="card auth-form">
         ${fields}
         <button class="full" type="submit">${submitText}</button>
-        ${registering ? '<p class="muted auth-note">Save your recovery code after signup so you can reset your password later.</p>' : ''}
       </form>
       ${loggingIn ? '<button class="link full" id="forgotPassword" type="button">Forgot your password?</button>' : recovering ? '<button class="link full" id="backToLogin" type="button">Back to sign in</button>' : ''}
       </div></section>`);
     document.querySelectorAll('[data-auth]').forEach((b) => { b.onclick = () => { authMode = b.dataset.auth; authDraft = {}; renderAuth(); }; });
     if ($('#forgotPassword')) $('#forgotPassword').onclick = () => { authMode = 'recover'; renderAuth(); };
     if ($('#backToLogin')) $('#backToLogin').onclick = () => { authMode = 'login'; renderAuth(); };
+    if ($('#sendRecoveryCode')) $('#sendRecoveryCode').onclick = async () => {
+      const identifier = $('#identifier').value.trim();
+      if (!identifier) return say('Enter your phone number or email first.', true);
+      const btn = $('#sendRecoveryCode'); btn.disabled = true;
+      try {
+        const r = await api('/api/account/recover/request', { method: 'POST', body: { identifier } });
+        say(r.devCode ? `Development code: ${r.devCode}` : r.phoneHint ? `Code sent to the phone ending ${r.phoneHint.slice(3)}.` : 'If that account exists, a code is on its way.');
+        $('#recovery').focus();
+      } catch (err) { say(err.message, true); } finally { btn.disabled = false; }
+    };
     if ($('#requestConfirmationCode')) $('#requestConfirmationCode').onclick = async () => {
       const phone = $('#phone').value.trim();
       if (!phone) return say('Enter your phone number first.', true);
@@ -265,7 +250,8 @@
     const finishRegistration = async () => {
       const r = await api('/api/account/register', { method: 'POST', body: { phone: authDraft.phone, email: authDraft.email, password: authDraft.password, code: authDraft.code } });
       token = r.token; store.set('ms_token', token);
-      recoveryCodeToShow = r.recoveryCode; recoveryNext = 'profile'; authMode = 'recovery-code'; authDraft = {}; renderAuth();
+      authDraft = {};
+      await loadMe(); go(me.registered ? 'home' : 'register');
     };
     $('#accountForm').onsubmit = async (e) => {
       e.preventDefault();
@@ -279,10 +265,11 @@
           return;
         }
         const r = recovering
-            ? await api('/api/account/recover', { method: 'POST', body: { identifier: $('#identifier').value, recoveryCode: $('#recovery').value, password: $('#password').value } })
+            ? await api('/api/account/recover', { method: 'POST', body: { identifier: $('#identifier').value, code: $('#recovery').value.trim(), password: $('#password').value } })
             : await api('/api/account/login', { method: 'POST', body: { identifier: $('#identifier').value, password: $('#password').value } });
         if (recovering) {
-          recoveryCodeToShow = r.recoveryCode; recoveryNext = 'login'; authMode = 'recovery-code'; renderAuth();
+          authPrefill = $('#identifier').value; authMode = 'login'; renderAuth();
+          say('Password updated. Sign in with your new password.');
         } else {
           token = r.token; store.set('ms_token', token);
           await loadMe(); go(me.registered ? 'home' : 'register');
@@ -627,12 +614,12 @@
       </div>
       ${payCard()}
       ${basicPhoneCard()}
-      ${me.account && me.account.passwordSet && me.account.recoverySet ? '' : `<details class="card fold"><summary><span><b>Set up account recovery</b><small>Add a password so you can always get back in</small></span></summary>
-        <form id="passwordSetup" class="foldbody"><p class="muted" style="margin-top:0">Choose a password and save a recovery code. Use the code to reset your password if you cannot sign in.</p>
+      ${me.account && me.account.passwordSet ? '' : `<details class="card fold"><summary><span><b>Add a password</b><small>So you can always get back in</small></span></summary>
+        <form id="passwordSetup" class="foldbody"><p class="muted" style="margin-top:0">Choose a password. If you forget it, we will text a code to your phone so you can choose a new one.</p>
           <label for="accountEmail">Email <span class="muted">(optional)</span></label><input id="accountEmail" type="email" autocomplete="email">
           <label for="accountPassword">New password</label><input id="accountPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" required>
           <label for="accountConfirm">Confirm password</label><input id="accountConfirm" type="password" minlength="8" maxlength="128" autocomplete="new-password" required>
-          <button class="full" type="submit">Save password and recovery code</button></form></details>`}
+          <button class="full" type="submit">Save password</button></form></details>`}
       ${contactStatusCard()}
       <div class="card account-actions"><button class="ghost full" id="out" type="button">Sign out</button></div>`);
     wirePay();
@@ -646,7 +633,7 @@
       try {
         const email = $('#accountEmail').value.trim();
         const r = await api('/api/account/password', { method: 'POST', body: { ...(email ? { email } : {}), password: $('#accountPassword').value } });
-        recoveryCodeToShow = r.recoveryCode; recoveryNext = 'home'; authMode = 'recovery-code'; renderAuth();
+        say('Password saved.'); await loadMe(); go('home');
       } catch (err) { say(err.message, true); btn.disabled = false; }
     };
   }
@@ -947,7 +934,7 @@
         <p class="muted">Alerts from basic phones cannot include your GPS location, only your registered clinic and area.</p>`)}
 
       <h2>Questions</h2>
-      ${sec('question', 'I cannot sign in', `<ul><li>Use the phone number or email attached to your account.</li><li>Check that your password is correct.</li><li>If you saved your recovery code, choose <i>Forgot your password?</i> on the sign-in screen to reset it.</li></ul>`)}
+      ${sec('question', 'I cannot sign in', `<ul><li>Use the phone number or email attached to your account.</li><li>Check that your password is correct.</li><li>Choose <i>Forgot your password?</i> on the sign-in screen and we will text a code to your phone.</li></ul>`)}
       ${sec('user', 'I do not know my last period date', `<p>Pick your best guess. If you are unsure, ask your midwife at the clinic: an ultrasound scan can give a better date.</p>`)}
       ${sec('chat', 'Will it cost me money?', `<p>Emergency alerts, the danger-sign check and finding a hospital are <b>free</b>. Your service may charge a one-time fee to switch on SMS reminders. If it does, you will see a <b>Pay</b> card on the Home screen. We never see your card number or mobile money PIN.</p>`)}
       ${sec('shield', 'Who sees my information?', `<p>Your phone number, pregnancy dates, clinic and any alerts you send are visible to MamaSafe and to staff at health facilities who respond to alerts. They are used only for reminders and emergencies. Sign out on a shared phone using the button on Home.</p>`)}

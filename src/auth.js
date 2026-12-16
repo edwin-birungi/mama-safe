@@ -48,10 +48,9 @@ function registerPassword(db, { phone, email = null, password, confirmationCode,
   // A mother may already have a profile from the older OTP/USSD flow. Let her
   // attach a password account to that same phone; the registration route will
   // recognize the existing profile and take her straight to Home.
-  const code = makeRecoveryCode();
-  db.prepare('INSERT INTO accounts (phone, email, password_hash, recovery_hash, created_at) VALUES (?,?,?,?,?)')
-    .run(phone, email || null, passwordHash(p), recoveryHash(code), new Date(now).toISOString());
-  return { ...issueToken(db, phone, now), recoveryCode: code };
+  db.prepare('INSERT INTO accounts (phone, email, password_hash, created_at) VALUES (?,?,?,?)')
+    .run(phone, email || null, passwordHash(p), new Date(now).toISOString());
+  return issueToken(db, phone, now);
 }
 
 function loginPassword(db, { identifier, password }, now = Date.now()) {
@@ -70,29 +69,36 @@ function setPassword(db, { phone, email, password }) {
     if (owner && owner.phone !== phone) return { error: 'That email is already linked to another account.', status: 409 };
   }
   const existing = db.prepare('SELECT phone FROM accounts WHERE phone = ?').get(phone);
-  const code = makeRecoveryCode();
   if (existing) {
-    if (email === undefined) db.prepare('UPDATE accounts SET password_hash = ?, recovery_hash = ? WHERE phone = ?').run(passwordHash(p), recoveryHash(code), phone);
-    else db.prepare('UPDATE accounts SET email = ?, password_hash = ?, recovery_hash = ? WHERE phone = ?').run(email || null, passwordHash(p), recoveryHash(code), phone);
+    if (email === undefined) db.prepare('UPDATE accounts SET password_hash = ? WHERE phone = ?').run(passwordHash(p), phone);
+    else db.prepare('UPDATE accounts SET email = ?, password_hash = ? WHERE phone = ?').run(email || null, passwordHash(p), phone);
   } else {
-    db.prepare('INSERT INTO accounts (phone, email, password_hash, recovery_hash, created_at) VALUES (?,?,?,?,?)')
-      .run(phone, email || null, passwordHash(p), recoveryHash(code), new Date().toISOString());
+    db.prepare('INSERT INTO accounts (phone, email, password_hash, created_at) VALUES (?,?,?,?)')
+      .run(phone, email || null, passwordHash(p), new Date().toISOString());
   }
-  return { ok: true, recoveryCode: code };
+  return { ok: true };
 }
 
-function recoverPassword(db, { identifier, recoveryCode, password }) {
+// Forgotten password: an SMS code goes to the phone on the account (no recovery code to keep).
+// The account is found by phone or email. Nothing in the reply says whether the account exists.
+function accountFor(db, identifier) {
+  return db.prepare('SELECT * FROM accounts WHERE phone = ? OR email = ? COLLATE NOCASE').get(identifier, identifier);
+}
+function requestRecovery(db, identifier) {
+  const account = accountFor(db, identifier);
+  if (!account) return { ok: true, none: true };
+  return { ...requestOtp(db, account.phone), phone: account.phone };
+}
+function recoverPassword(db, { identifier, code, password }, now = Date.now()) {
   const p = String(password || '');
   if (p.length < PASSWORD_MIN || p.length > 128) return { error: `Choose a password between ${PASSWORD_MIN} and 128 characters.`, status: 400 };
-  const account = db.prepare('SELECT * FROM accounts WHERE phone = ? OR email = ? COLLATE NOCASE').get(identifier, identifier);
-  const supplied = Buffer.from(recoveryHash(recoveryCode));
-  const expected = Buffer.from(account && account.recovery_hash || '0'.repeat(64));
-  if (!account || !account.recovery_hash || !crypto.timingSafeEqual(supplied, expected)) return { error: 'The account details or recovery code do not match.', status: 400 };
-  const code = makeRecoveryCode();
-  const changed = db.prepare('UPDATE accounts SET password_hash = ?, recovery_hash = ? WHERE phone = ? AND recovery_hash = ?')
-    .run(passwordHash(p), recoveryHash(code), account.phone, account.recovery_hash).changes;
-  if (!changed) return { error: 'The account details or recovery code do not match.', status: 400 };
-  return { ok: true, recoveryCode: code };
+  const account = accountFor(db, identifier);
+  if (!account) return { error: 'Wrong code.', status: 400 };
+  const checked = checkOtp(db, account.phone, code, now);
+  if (checked.error) return { error: checked.error, status: 400 };
+  db.prepare('UPDATE accounts SET password_hash = ? WHERE phone = ?').run(passwordHash(p), account.phone);
+  db.prepare('DELETE FROM tokens WHERE phone = ?').run(account.phone); // sign out every other device
+  return { ok: true };
 }
 
 // One-time codes prove the web user owns the phone number, so nobody can register someone
@@ -167,4 +173,4 @@ function safeEqual(a, b) {
   return crypto.timingSafeEqual(x, y);
 }
 
-module.exports = { issueToken, requestOtp, verifyOtp, checkOtp, phoneForToken, safeEqual, registerPassword, loginPassword, setPassword, recoverPassword, PASSWORD_MIN };
+module.exports = { issueToken, requestOtp, verifyOtp, checkOtp, phoneForToken, safeEqual, registerPassword, loginPassword, setPassword, recoverPassword, requestRecovery, PASSWORD_MIN };

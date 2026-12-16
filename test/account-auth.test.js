@@ -33,7 +33,7 @@ test('mother account can register, complete a profile, and return by email or ph
   });
   assert.equal(created.status, 201);
   assert.match(created.body.token, /^[a-f0-9]{64}$/);
-  assert.match(created.body.recoveryCode, /^[A-Z0-9-]+$/);
+  assert.equal(created.body.recoveryCode, undefined);
   assert.equal(created.body.registered, false);
   assert.equal((await json(base, '/api/me', { token: created.body.token })).body.registered, false);
 
@@ -163,4 +163,28 @@ test('with REQUIRE_PHONE_CODE=false a mother can create an account without a cod
   assert.equal((await json(base, '/api/config')).body.requirePhoneCode, false);
   config.requirePhoneCode = true;
   assert.equal((await json(base, '/api/config')).body.requirePhoneCode, true);
+});
+
+test('forgotten password is reset with an SMS code, and old sessions end', async (t) => {
+  const { base, db, close } = await start();
+  t.after(close);
+  const r1 = await json(base, '/api/otp/request', { method: 'POST', body: { phone: '0712345678' } });
+  const created = await json(base, '/api/account/register', { method: 'POST', body: { phone: '0712345678', email: 'amina@example.org', password: 'mother-pass-123', code: r1.body.devCode } });
+  assert.equal(created.status, 201);
+  // Unknown account: same reply shape, no code sent, nothing revealed.
+  const unknown = await json(base, '/api/account/recover/request', { method: 'POST', body: { identifier: '0799999999' } });
+  assert.equal(unknown.status, 200);
+  assert.equal(unknown.body.devCode, undefined);
+  const asked = await json(base, '/api/account/recover/request', { method: 'POST', body: { identifier: 'Amina@Example.org' } });
+  assert.equal(asked.status, 200);
+  assert.equal(asked.body.phoneHint, '***678');
+  const wrong = await json(base, '/api/account/recover', { method: 'POST', body: { identifier: '0712345678', code: asked.body.devCode === '000000' ? '111111' : '000000', password: 'new-pass-12345' } });
+  assert.equal(wrong.status, 400);
+  const done = await json(base, '/api/account/recover', { method: 'POST', body: { identifier: '0712345678', code: asked.body.devCode, password: 'new-pass-12345' } });
+  assert.equal(done.status, 200);
+  assert.equal((await json(base, '/api/me', { token: created.body.token })).status, 401);
+  assert.equal((await json(base, '/api/account/login', { method: 'POST', body: { identifier: '0712345678', password: 'mother-pass-123' } })).status, 401);
+  assert.equal((await json(base, '/api/account/login', { method: 'POST', body: { identifier: '0712345678', password: 'new-pass-12345' } })).status, 200);
+  const reused = await json(base, '/api/account/recover', { method: 'POST', body: { identifier: '0712345678', code: asked.body.devCode, password: 'another-pass-1' } });
+  assert.equal(reused.status, 400);
 });

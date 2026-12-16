@@ -19,7 +19,7 @@ npm start      # http://localhost:3000
 npm test       # 128 tests
 ```
 
-On first start (development mode) it loads **22 real Ugandan hospitals** (`seed/facilities.uganda.csv`, see *Facility data* below) and runs SMS in **dry-run mode**: every message is recorded and visible in the dashboard's *Messages* tab, but nothing is actually sent. Web accounts use a password; phone is required and email is optional. Signup sends a one-time confirmation code by SMS to verify phone ownership. Development displays the code in the app; production requires a working SMS provider. Passwords are stored as salted scrypt hashes. Each account gets a one-time recovery code at signup; save it to reset the password later. Email addresses are not verified.
+On first start (development mode) it loads **22 real Ugandan hospitals** (`seed/facilities.uganda.csv`, see *Facility data* below) and runs SMS in **dry-run mode**: every message is recorded and visible in the dashboard's *Messages* tab, but nothing is actually sent. Web accounts use a password; phone is required and email is optional. Signup sends a one-time confirmation code by SMS to verify phone ownership. Development displays the code in the app; production requires a working SMS provider. Passwords are stored as salted scrypt hashes. If a mother forgets her password, she taps *Forgot your password?* and a code is sent by SMS to her phone. Email addresses are not verified.
 
 Try it:
 1. Open `http://localhost:3000`, create an account with a phone number, optional email, and password, then complete the pregnancy profile.
@@ -135,7 +135,7 @@ Limits you should know about:
 ## How it works
 
 - **USSD** is stateless: the gateway sends every answer so far (`1*2*5*1`); the first answer selects English, Luganda, Acholi, Kiswahili or Ateso, then we replay the rest through a small state machine (`src/ussd.js`). Localized strings live in `src/ussdLanguages.js`; current non-English wording is demo draft copy and needs fluent-speaker and clinical review before real use. Staff alerts stay English.
-- **Web account sign-in** uses a phone number or optional email address plus password. Sign in with either identifier. A phone number is required to create a maternal care profile; email is an alternate sign-in identifier. Signup confirms phone ownership with a one-time code sent by SMS. Password recovery uses the one-time recovery code shown at signup.
+- **Web account sign-in** uses a phone number or optional email address plus password. Sign in with either identifier. A phone number is required to create a maternal care profile; email is an alternate sign-in identifier. Signup confirms phone ownership with a one-time code sent by SMS. Password recovery sends a one-time code by SMS to the phone on the account (no recovery code to keep).
 - **Emergency alert** (`src/alerts.js`): saves an alert, SMSes the facility's alert mobile if it has one (they reply `ACK 12`), SMSes the emergency contact, and confirms to the mother. Repeated taps within 5 minutes do not page twice. Facility choice: nearest **24-hour** facility when GPS is available; otherwise her own facility if it is 24-hour, else a 24-hour one in her area.
 - **Reminders** (`src/reminders.js`): 3 days before, 1 day before and on the day of the next visit, 08:00 to 19:00 East Africa time, each sent once. Visits follow the 8-contact WHO schedule (weeks 12, 20, 26, 30, 34, 36, 38, 40).
 - **Triage** (`src/triage.js`): danger signs → *emergency*, check-up-soon signs → *urgent*, common symptoms → *mild*.
