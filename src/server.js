@@ -141,7 +141,7 @@ function createServer(db) {
     return {
       registered: true,
       demo: demo.isDemoPhone(mother.phone),
-      account: { passwordSet: !!account, emailSet: !!(account && account.email), recoverySet: !!(account && account.recovery_hash) },
+      account: { passwordSet: !!account, emailSet: !!(account && account.email), recoverySet: !!account },
       mother: { id: mother.id, name: mother.name, phone: mother.phone, lmp: mother.lmp, smsOptin: mother.sms_optin, contactPhone: mother.contact_phone, contactVerified: !!mother.contact_verified_at, facilityId: mother.facility_id },
       gestation: g,
       edd: schedule.edd(mother.lmp),
@@ -283,7 +283,7 @@ function createServer(db) {
     const result = auth.registerPassword(db, { phone, email: email || null, password: body.password, confirmationCode: body.code, requireCode: config.requirePhoneCode });
     if (result.error) throw new HttpError(result.status, result.error);
     const mother = mothersSvc.byPhone(db, phone);
-    return { status: 201, json: { token: result.token, recoveryCode: result.recoveryCode, registered: !!mother } };
+    return { status: 201, json: { token: result.token, registered: !!mother } };
   });
   route('POST', '/api/account/login', ({ body, ip }) => {
     if (limited('account-login:' + ip, 20)) throw new HttpError(429, 'Too many attempts. Try again in a minute.');
@@ -314,21 +314,33 @@ function createServer(db) {
     if (result.error) throw new HttpError(result.status, result.error);
     return { json: result };
   });
-  route('POST', '/api/account/recover', ({ body, ip }) => {
-    if (limited('account-recover:' + ip, 8)) throw new HttpError(429, 'Too many attempts. Try again in a minute.');
-    const raw = String(body.identifier || '').trim();
+  const identifierOf = (raw) => {
+    raw = String(raw || '').trim();
     if (!raw || raw.length > 254) throw new HttpError(400, 'Enter your phone number or email.');
-    let identifier;
     if (raw.includes('@')) {
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(raw)) throw new HttpError(400, 'Enter a valid email address.');
-      identifier = raw.toLowerCase();
-    } else {
-      identifier = normalizePhone(raw);
-      if (!identifier) throw new HttpError(400, 'Enter a valid phone number or email.');
+      return raw.toLowerCase();
     }
-    const result = auth.recoverPassword(db, { identifier, recoveryCode: body.recoveryCode, password: body.password });
+    const phone = normalizePhone(raw);
+    if (!phone) throw new HttpError(400, 'Enter a valid phone number or email.');
+    return phone;
+  };
+  // Forgot password, step 1: text a code to the phone on the account.
+  route('POST', '/api/account/recover/request', async ({ body, ip }) => {
+    if (limited('account-recover-request:' + ip, 8)) throw new HttpError(429, 'Too many attempts. Try again in a minute.');
+    const identifier = identifierOf(body.identifier);
+    if (!sms.configured() && config.env === 'production') throw new HttpError(503, 'Password reset by SMS is unavailable. Please try again later.');
+    const r = auth.requestRecovery(db, identifier);
+    if (r.error) throw new HttpError(429, r.error);
+    if (r.smsId && await smsFailed(r.smsId)) throw new HttpError(502, 'We could not send the SMS right now. Please try again in a minute.');
+    return { json: { ok: true, ...(r.phone ? { phoneHint: '***' + r.phone.slice(-3) } : {}), ...(config.env !== 'production' && r.code ? { devCode: r.code } : {}) } };
+  });
+  // Forgot password, step 2: the code from the SMS plus a new password.
+  route('POST', '/api/account/recover', ({ body, ip }) => {
+    if (limited('account-recover:' + ip, 8)) throw new HttpError(429, 'Too many attempts. Try again in a minute.');
+    const result = auth.recoverPassword(db, { identifier: identifierOf(body.identifier), code: body.code, password: body.password });
     if (result.error) throw new HttpError(result.status, result.error);
-    return { json: result };
+    return { json: { ok: true } };
   });
 
   // Legacy OTP endpoints remain available for existing SMS-based deployments during migration.
@@ -362,7 +374,7 @@ function createServer(db) {
   route('GET', '/api/me', ({ req }) => {
     const { phone, mother } = motherAuth(req);
     const account = db.prepare('SELECT email, recovery_hash FROM accounts WHERE phone = ?').get(phone);
-    const accountStatus = { passwordSet: !!account, emailSet: !!(account && account.email), recoverySet: !!(account && account.recovery_hash) };
+    const accountStatus = { passwordSet: !!account, emailSet: !!(account && account.email), recoverySet: !!account };
     return { json: mother ? { ...profile(mother), account: accountStatus } : { registered: false, phone, account: accountStatus, ...(demo.isDemoPhone(phone) ? { demo: true } : {}) } };
   });
   route('POST', '/api/register', ({ req, body }) => {
