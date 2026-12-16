@@ -10,6 +10,7 @@ const alerts = require('../src/alerts');
 const auth = require('../src/auth');
 const staffAuth = require('../src/staffAuth');
 const ussd = require('../src/ussd');
+require('./helpers').ussdInEnglish(ussd);
 const smsCommands = require('../src/smsCommands');
 const { freshDb, isoAgo, outbox } = require('./helpers');
 

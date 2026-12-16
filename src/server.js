@@ -179,7 +179,7 @@ function createServer(db) {
   route('GET', '/api/config', () => ({
     json: {
       ussdCode: config.ussdCode, smsNumber: config.smsNumber, emergencyNumber: config.emergencyNumber, countryCode: config.countryCode,
-      demoOpen: demoOpenAllowed(),
+      demoOpen: demoOpenAllowed(), requirePhoneCode: config.requirePhoneCode,
       googleMapsKey: config.googleMapsKey, googleMapId: config.googleMapId, helplines: helplines.lines, helplinesChecked: helplines.researched_on
     }
   }));
@@ -280,7 +280,7 @@ function createServer(db) {
     const email = String(body.email || '').trim().toLowerCase();
     if (email && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) throw new HttpError(400, 'Enter a valid email address, or leave it blank.');
     if (String(body.password || '').length < auth.PASSWORD_MIN) throw new HttpError(400, `Choose a password of at least ${auth.PASSWORD_MIN} characters.`);
-    const result = auth.registerPassword(db, { phone, email: email || null, password: body.password, confirmationCode: body.code });
+    const result = auth.registerPassword(db, { phone, email: email || null, password: body.password, confirmationCode: body.code, requireCode: config.requirePhoneCode });
     if (result.error) throw new HttpError(result.status, result.error);
     const mother = mothersSvc.byPhone(db, phone);
     return { status: 201, json: { token: result.token, recoveryCode: result.recoveryCode, registered: !!mother } };

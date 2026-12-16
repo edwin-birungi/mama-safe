@@ -24,6 +24,7 @@ test('every SMS is stored and sent as plain characters', () => {
 
 test('USSD replies are plain characters, even with an accented facility name', () => {
   const ussd = require('../src/ussd');
+  require('./helpers').ussdInEnglish(ussd);
   const db = freshDb();
   db.prepare('UPDATE facilities SET name = ? WHERE id = 1').run('Hôpital St. Mary’s – Lacor');
   for (const text of ['', '4', '5', '5*1']) {

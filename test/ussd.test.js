@@ -2,6 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const ussd = require('../src/ussd');
+require('./helpers').ussdInEnglish(ussd);
 const mothers = require('../src/mothers');
 const { freshDb, ddmmyy, isoAgo, outbox } = require('./helpers');
 
@@ -151,4 +152,16 @@ test('SOS says the facility is told only when an SMS really went to it', () => {
   assert.equal(a.notified, 0);
   assert.equal(outbox(db).filter((o) => o.kind === 'alert-facility').length, 0);
   assert.match(outbox(db).find((o) => o.kind === 'alert-mother').body, /We could not message them, so please call/);
+});
+
+test('USSD opens on the language choice and each language carries on to its own menu', () => {
+  const db = freshDb();
+  const first = ussd.rawHandle(db, { phone: PHONE, text: '' });
+  assert.match(first, /^CON Welcome to MamaSafe\nChoose language\n1\. English/);
+  assert.match(ussd.rawHandle(db, { phone: PHONE, text: '99' }), /^CON .*Choose language/s);
+  for (let n = 1; n <= 4; n += 1) {
+    const out = ussd.rawHandle(db, { phone: PHONE, text: String(n) });
+    assert.match(out, /^CON /);
+    assert.ok(out.length <= 4 + 182, 'language ' + n + ' fits the USSD screen limit');
+  }
 });

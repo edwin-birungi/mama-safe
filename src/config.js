@@ -64,6 +64,9 @@ module.exports = {
   demoOpen: String(env.DEMO_OPEN || '').toLowerCase() === 'true',
   // Allows open demo even when real mothers exist (their data would be visible to anyone with the link).
   demoOpenAllowReal: String(env.DEMO_OPEN_ALLOW_REAL || '').toLowerCase() === 'true',
+  // Mothers confirm their phone with an SMS code when they create an account. On by default.
+  // REQUIRE_PHONE_CODE=false switches it off (only for testing without SMS).
+  requirePhoneCode: String(env.REQUIRE_PHONE_CODE || '').toLowerCase() !== 'false',
   // Emergency transport. When an alert is raised, the nearest registered drivers are sent a pickup SMS.
   transport: {
     autoDispatch: env.TRANSPORT_AUTO_DISPATCH !== 'false',

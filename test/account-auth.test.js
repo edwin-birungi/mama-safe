@@ -148,3 +148,19 @@ test('registering needs no emergency contact; the profile then shows it is still
   const later = await json(base, '/api/me', { method: 'PATCH', token: created.body.token, body: { contactPhone: '0700111222' } });
   assert.equal(later.body.mother.contactPhone, '+256700111222');
 });
+
+test('with REQUIRE_PHONE_CODE=false a mother can create an account without a code', async (t) => {
+  const config = require('../src/config');
+  config.requirePhoneCode = false;
+  const { base, db, close } = await start();
+  t.after(() => { config.requirePhoneCode = true; });
+  t.after(close);
+  const created = await json(base, '/api/account/register', { method: 'POST', body: { phone: '0712345678', password: 'mother-pass-123' } });
+  assert.equal(created.status, 201);
+  assert.equal(db.prepare('SELECT COUNT(*) n FROM accounts').get().n, 1);
+  const login = await json(base, '/api/account/login', { method: 'POST', body: { identifier: '0712345678', password: 'mother-pass-123' } });
+  assert.equal(login.status, 200);
+  assert.equal((await json(base, '/api/config')).body.requirePhoneCode, false);
+  config.requirePhoneCode = true;
+  assert.equal((await json(base, '/api/config')).body.requirePhoneCode, true);
+});
